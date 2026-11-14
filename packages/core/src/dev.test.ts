@@ -106,5 +106,8 @@ describe("resolveRequireAuth", () => {
   it("refuses to require auth with nothing to authenticate", () => {
     expect(() => resolveRequireAuth(undefined, false, { production: true })).toThrow(/default under NODE_ENV/);
     expect(() => resolveRequireAuth(true, false)).toThrow(/no authenticate/);
+    expect(() => resolveRequireAuth(true, false, { authenticator: "principals" })).toThrow(
+      /no principals.*Pass principals/,
+    );
   });
 });

@@ -10,6 +10,8 @@ import {
   type Attributes,
   type Logger,
 } from "@syrinx/core";
+import { Hono } from "hono";
+import { cors } from "hono/cors";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createOpenApiDocument, createRestApp, type OpenApiDocument } from "./index.js";
@@ -282,13 +284,68 @@ describe("authentication and tenants", () => {
     }
     expect((await strict.request("/healthz")).status).toBe(200);
     expect((await strict.request("/mcp")).status).toBe(200);
-    expect((await strict.request("/api/invoices/ops/whoami", { method: "OPTIONS" })).status).not.toBe(401);
+    const preflight = { origin: "https://x.test", "access-control-request-method": "POST" };
+    expect(
+      (await strict.request("/api/invoices/ops/whoami", { method: "OPTIONS", headers: preflight })).status,
+    ).not.toBe(401);
     const refused = await strict.request("/api", { headers: { "x-request-id": "req_9" } });
     expect(await json(refused)).toMatchObject({ requestId: "req_9" });
     authenticate.mockClear();
     const res = await strict.request("/api/invoices/ops/whoami", { headers: { authorization: "Bearer good" } });
     expect(await json(res)).toMatchObject({ data: { principal: "user_1" } });
     expect(authenticate).toHaveBeenCalledOnce();
+  });
+
+  it("with requireAuth, lets only CORS preflights through ungated", async () => {
+    const authenticate = (request: Request) =>
+      request.headers.get("authorization") === "Bearer good" ? { id: "user_1", scopes: [] } : undefined;
+    const strict = createRestApp({ registry, authenticate, requireAuth: true });
+    const handler = vi.fn((c: { text: (t: string) => Response }) => c.text("host route"));
+    strict.on("OPTIONS", "/api/admin", handler);
+    expect((await strict.request("/api/admin", { method: "OPTIONS" })).status).toBe(401);
+    expect(
+      (await strict.request("/api/admin", { method: "OPTIONS", headers: { origin: "https://x.test" } })).status,
+    ).toBe(401);
+    expect(handler).not.toHaveBeenCalled();
+    const preflight = await strict.request("/api/admin", {
+      method: "OPTIONS",
+      headers: { origin: "https://x.test", "access-control-request-method": "POST" },
+    });
+    expect(preflight.status).toBe(200);
+  });
+
+  it("with requireAuth, marks gated answers private and keeps a route's own cache-control", async () => {
+    const authenticate = () => ({ id: "user_1", scopes: ["me:read"] });
+    const strict = createRestApp({ registry, authenticate, requireAuth: true });
+    strict.get("/api/host/extra", (c) => c.json({}, 200, { "cache-control": "no-store" }));
+    for (const path of ["/openapi.json", "/api", "/api/invoices", "/api/invoices/openapi.json"]) {
+      expect((await strict.request(path)).headers.get("cache-control"), path).toBe("private");
+    }
+    expect((await strict.request("/api/host/extra")).headers.get("cache-control")).toBe("no-store");
+    expect(
+      (await createRestApp({ registry, authenticate }).request("/openapi.json")).headers.get("cache-control"),
+    ).toBe(null);
+  });
+
+  it("advertises protected resource metadata in its challenges", async () => {
+    const strict = createRestApp({
+      registry,
+      authenticate: () => undefined,
+      requireAuth: true,
+      resourceMetadataUrl: "https://api.test/.well-known/oauth-protected-resource",
+    });
+    expect((await strict.request("/api")).headers.get("www-authenticate")).toBe(
+      'Bearer resource_metadata="https://api.test/.well-known/oauth-protected-resource"',
+    );
+  });
+
+  it("with requireAuth, a host's outer CORS middleware still covers the 401", async () => {
+    const outer = new Hono();
+    outer.use(cors());
+    outer.route("/", createRestApp({ registry, authenticate: () => undefined, requireAuth: true }));
+    const refused = await outer.request("/api", { headers: { origin: "https://x.test" } });
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get("access-control-allow-origin")).toBe("*");
   });
 
   it("defaults requireAuth on in production, and refuses it without authenticate", () => {

@@ -69,6 +69,7 @@ export type {
   IdempotencyStoreOptions,
   MemoryIdempotencyStoreOptions,
 } from "./idempotency.js";
+export { bearerChallenge, bearerPrincipals } from "./bearer.js";
 export { errorKinds, errors, SyrinxError } from "./errors.js";
 export type { ErrorKind, FieldIssue } from "./errors.js";
 export type { StandardJSONSchemaV1, StandardSchemaV1 } from "./standard-schema.js";

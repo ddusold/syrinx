@@ -17,9 +17,9 @@ import {
 import { ModuleRef, NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import {
+  bearerPrincipals,
   createRegistry,
   errorKinds,
-  errors,
   resolveRequestStateKey,
   resolveRequireAuth,
   SyrinxError,
@@ -178,6 +178,7 @@ export class SyrinxHost implements OnApplicationBootstrap, OnApplicationShutdown
     const requireAuth = resolveRequireAuth(
       this.options.requireAuth,
       this.options.authenticate !== undefined || Object.keys(principals ?? {}).length > 0,
+      { authenticator: "authenticate, or principals with at least one token" },
     );
     const shells = views ? await this.shells(apps, views) : undefined;
     const app = createRestApp({ registry, deps, authenticate, requireAuth, logger });
@@ -204,16 +205,7 @@ export class SyrinxHost implements OnApplicationBootstrap, OnApplicationShutdown
 
   private authenticator() {
     const { authenticate, principals } = this.options;
-    if (authenticate) return authenticate;
-    return (request: Request): Principal | undefined => {
-      const header = request.headers.get("authorization");
-      if (!header) return undefined;
-      const token = header.replace(/^Bearer /, "");
-      // Own properties only, so `toString` and friends are not tokens.
-      const principal = principals && Object.hasOwn(principals, token) ? principals[token] : undefined;
-      if (!principal) throw errors.unauthenticated("Unknown token.");
-      return principal;
-    };
+    return authenticate ?? bearerPrincipals(principals ?? {});
   }
 
   private async shells(apps: readonly App[], views: SyrinxViewsOptions) {

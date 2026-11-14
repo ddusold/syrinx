@@ -164,6 +164,15 @@ describe("principals", () => {
 });
 
 describe("requireAuth", () => {
+  it("names principals when it refuses to start with nothing to authenticate", async () => {
+    @Module({ imports: [SyrinxModule.forRoot({ apps: [greetings], principals: {}, requireAuth: true })] })
+    // eslint-disable-next-line @typescript-eslint/no-extraneous-class -- a Nest module is a class that only carries metadata
+    class EmptyModule {}
+    const empty = await createSyrinxApp(EmptyModule, { logger: false });
+    await expect(empty.init()).rejects.toThrow(/principals with at least one token/);
+    await empty.close();
+  });
+
   it("refuses anonymous callers on REST and MCP alike", async () => {
     @Module({
       imports: [

@@ -47,7 +47,10 @@ export function anonymousInDev(
   };
 }
 
-export type ResolveRequireAuthOptions = Pick<AnonymousInDevOptions, "production">;
+export interface ResolveRequireAuthOptions extends Pick<AnonymousInDevOptions, "production"> {
+  /** What the error asks for when nothing can authenticate a caller. Defaults to `authenticate`. */
+  authenticator?: string;
+}
 
 /**
  * Whether a surface refuses anonymous callers: `requireAuth` when given, else on under `NODE_ENV=production`. Throws
@@ -59,9 +62,10 @@ export function resolveRequireAuth(
   options: ResolveRequireAuthOptions = {},
 ): boolean {
   const required = requireAuth ?? options.production ?? isProduction();
+  const authenticator = options.authenticator ?? "authenticate";
   if (required && !canAuthenticate)
     throw new Error(
-      `requireAuth is on${requireAuth === undefined ? " (the default under NODE_ENV=production)" : ""} but there is no authenticate, so every caller would be refused. Pass authenticate, or requireAuth: false to serve anonymous callers.`,
+      `requireAuth is on${requireAuth === undefined ? " (the default under NODE_ENV=production)" : ""} but there is no ${authenticator}, so every caller would be refused. Pass ${authenticator}, or requireAuth: false to serve anonymous callers.`,
     );
   return required;
 }

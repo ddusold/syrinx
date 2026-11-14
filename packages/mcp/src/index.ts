@@ -1,4 +1,12 @@
-import { lintApp, logUnhandled, resolveRequireAuth, SyrinxError, type Principal, type Tenant } from "@syrinx/core";
+import {
+  bearerChallenge,
+  lintApp,
+  logUnhandled,
+  resolveRequireAuth,
+  SyrinxError,
+  type Principal,
+  type Tenant,
+} from "@syrinx/core";
 import {
   createMcpHandler,
   getOAuthProtectedResourceMetadataUrl,
@@ -186,9 +194,9 @@ export function createMcpSurface<Deps>(options: McpOptions<Deps>): McpSurface {
     }
   }
 
-  const challenge = options.oauth
-    ? `Bearer resource_metadata="${getOAuthProtectedResourceMetadataUrl(options.oauth.resourceServerUrl)}"`
-    : "Bearer";
+  const challenge = bearerChallenge(
+    options.oauth ? getOAuthProtectedResourceMetadataUrl(options.oauth.resourceServerUrl) : undefined,
+  );
 
   const handlers = new Map<string, McpHttpHandler>();
   const handlerFor = (scope: Scope) => {
