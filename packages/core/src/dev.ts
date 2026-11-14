@@ -47,6 +47,29 @@ export function anonymousInDev(
   };
 }
 
+export interface ResolveRequireAuthOptions extends Pick<AnonymousInDevOptions, "production"> {
+  /** What the error asks for when nothing can authenticate a caller. Defaults to `authenticate`. */
+  authenticator?: string;
+}
+
+/**
+ * Whether a surface refuses anonymous callers: `requireAuth` when given, else on under `NODE_ENV=production`. Throws
+ * when it is on but nothing can authenticate a caller, since every caller would then be refused.
+ */
+export function resolveRequireAuth(
+  requireAuth: boolean | undefined,
+  canAuthenticate: boolean,
+  options: ResolveRequireAuthOptions = {},
+): boolean {
+  const required = requireAuth ?? options.production ?? isProduction();
+  const authenticator = options.authenticator ?? "authenticate";
+  if (required && !canAuthenticate)
+    throw new Error(
+      `requireAuth is on${requireAuth === undefined ? " (the default under NODE_ENV=production)" : ""} but there is no ${authenticator}, so every caller would be refused. Pass ${authenticator}, or requireAuth: false to serve anonymous callers.`,
+    );
+  return required;
+}
+
 /** The environment variable `requestStateKey` is read from: one key, or several separated by commas, newest first. */
 export const REQUEST_STATE_KEY_ENV = "SYRINX_REQUEST_STATE_KEY";
 

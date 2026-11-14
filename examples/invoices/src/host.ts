@@ -1,6 +1,6 @@
 import {
+  bearerPrincipals,
   createRegistry,
-  errors,
   resolveRequestStateKey,
   type AuditRecord,
   type Logger,
@@ -49,13 +49,7 @@ export const demoPrincipals: Record<string, Principal> = {
   writer: { id: "writer", scopes: ["invoices:read", "invoices:write"] },
 };
 
-function authenticate(request: Request): Principal | undefined {
-  const header = request.headers.get("authorization");
-  if (!header) return undefined;
-  const principal = demoPrincipals[header.replace(/^Bearer /, "")];
-  if (!principal) throw errors.unauthenticated("Unknown token.");
-  return principal;
-}
+const authenticate = bearerPrincipals(demoPrincipals);
 
 export interface HostOptions {
   store?: InvoiceStore;

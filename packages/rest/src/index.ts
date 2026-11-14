@@ -1,7 +1,9 @@
 import {
+  bearerChallenge,
   isVisible,
   logUnhandled,
   matchUriTemplate,
+  resolveRequireAuth,
   SyrinxError,
   toJsonSchema,
   type InvokeOptions,
@@ -36,6 +38,17 @@ export interface RestOptions<Deps = unknown> {
     request: Request,
   ) => Tenant | undefined | Promise<Tenant | undefined>;
   /**
+   * Answer anonymous requests to /openapi.json and /api/* (the catalog, manifests and calls) with 401. This also covers
+   * routes a host adds under /api; CORS preflights, /healthz and other routes a host adds are not covered. Defaults to on under `NODE_ENV=production` and off
+   * otherwise; pass false to serve anonymous callers. On without `authenticate` throws.
+   */
+  requireAuth?: boolean;
+  /**
+   * RFC 9728 Protected Resource Metadata URL, advertised in 401 challenges (`WWW-Authenticate: Bearer
+   * resource_metadata=...`) so OAuth clients can find the authorization server, as MCP does with `oauth`.
+   */
+  resourceMetadataUrl?: string | URL;
+  /**
    * Receives operation logs and internal errors (the ones callers see only as an internal error). Without it, internal
    * errors still go to console.error; `false` drops them.
    */
@@ -52,8 +65,9 @@ export const PROBLEM_TYPE_BASE = "https://ddusold.github.io/syrinx/problems/";
 const problemType = (kind: string) => `${PROBLEM_TYPE_BASE}${kind}`;
 
 const REQUEST_ID = "syrinx.requestId";
+const PRINCIPAL = "syrinx.principal";
 
-function problem(c: Context, error: unknown, logger?: Logger | false) {
+function problem(c: Context, error: unknown, logger?: Logger | false, challenge = "Bearer") {
   const requestId = c.get(REQUEST_ID as never) as string | undefined;
   if (!(error instanceof SyrinxError) || error.kind === "internal") {
     const { app, op, prompt } = c.req.param() as { app?: string; op?: string; prompt?: string };
@@ -77,7 +91,7 @@ function problem(c: Context, error: unknown, logger?: Logger | false) {
     ...(e.issues.length ? { errors: e.issues } : {}),
   };
   const headers: Record<string, string> = { "content-type": "application/problem+json" };
-  if (e.kind === "unauthenticated") headers["www-authenticate"] = "Bearer";
+  if (e.kind === "unauthenticated") headers["www-authenticate"] = challenge;
   return c.body(JSON.stringify(body), e.status as 400, headers);
 }
 
@@ -106,19 +120,59 @@ const meta = (call: Call, replayed?: true) => {
 
 export function createRestApp<Deps>(options: RestOptions<Deps>): Hono {
   const { registry } = options;
+  const requireAuth = resolveRequireAuth(options.requireAuth, options.authenticate !== undefined);
   const app = new Hono();
   const etags = etag();
+  const challenge = bearerChallenge(options.resourceMetadataUrl);
 
-  app.onError((error, c) => problem(c, error, options.logger));
+  app.onError((error, c) => problem(c, error, options.logger, challenge));
   app.notFound((c) => problem(c, new SyrinxError("not_found", `No route for ${c.req.method} ${c.req.path}.`)));
   // Reads get ETags so clients and caches can revalidate manifests, documents and resources cheaply.
   app.use(async (c, next) => (c.req.method === "GET" ? etags(c, next) : next()));
 
+  const requestIdOf = (c: Context): string => {
+    let requestId = c.get(REQUEST_ID as never) as string | undefined;
+    if (!requestId) {
+      requestId = c.req.header("x-request-id") ?? crypto.randomUUID();
+      c.set(REQUEST_ID as never, requestId as never);
+    }
+    return requestId;
+  };
+
+  /** The caller, authenticated once per request. */
+  const principalOf = async (c: Context): Promise<Principal | undefined> => {
+    let found = c.get(PRINCIPAL as never) as { principal: Principal | undefined } | undefined;
+    if (!found) {
+      found = { principal: await options.authenticate?.(c.req.raw) };
+      c.set(PRINCIPAL as never, found as never);
+    }
+    return found.principal;
+  };
+  if (requireAuth) {
+    // Only this surface's routes: hosts mount MCP and view assets on the same app, and those answer for themselves.
+    // CORS preflights carry no credentials, so refusing them would break authenticated browser clients; any other
+    // OPTIONS request is gated like the rest.
+    const isPreflight = (c: Context) =>
+      c.req.method === "OPTIONS" &&
+      c.req.header("origin") !== undefined &&
+      c.req.header("access-control-request-method") !== undefined;
+    const gate = async (c: Context, next: () => Promise<void>) => {
+      if (isPreflight(c)) return next();
+      requestIdOf(c);
+      if (!(await principalOf(c))) throw new SyrinxError("unauthenticated", "Authentication required.");
+      await next();
+      // What a gated route answers depends on the caller, so shared caches must not serve it to anyone else, even when
+      // the credential is a cookie they would not vary on.
+      if (!c.res.headers.has("cache-control")) c.header("cache-control", "private");
+    };
+    // "/api/*" matches "/api" too.
+    for (const path of ["/openapi.json", "/api/*"]) app.use(path, gate);
+  }
+
   /** Per-request options shared by operations and resources: identity, tracing, request id. */
   const callOptions = async (c: Context): Promise<Call> => {
-    const requestId = c.req.header("x-request-id") ?? crypto.randomUUID();
-    c.set(REQUEST_ID as never, requestId as never);
-    const principal = await options.authenticate?.(c.req.raw);
+    const requestId = requestIdOf(c);
+    const principal = await principalOf(c);
     const tenant = await options.resolveTenant?.(principal, c.req.raw);
     const call: Call = { surface: "rest", signal: c.req.raw.signal, requestId };
     if (principal) call.principal = principal;
