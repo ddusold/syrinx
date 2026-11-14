@@ -291,30 +291,6 @@ describe("authentication and tenants", () => {
     expect(authenticate).toHaveBeenCalledOnce();
   });
 
-  it("lets every caller through as the local principal with SYRINX_LOCAL_BYPASS_AUTH", async () => {
-    vi.stubEnv("SYRINX_LOCAL_BYPASS_AUTH", "1");
-    try {
-      const open = createRestApp({ registry, requireAuth: true });
-      expect(await json(await open.request("/api/invoices/ops/whoami"))).toMatchObject({
-        data: { principal: "local" },
-      });
-      const local = { host: "localhost:3000", origin: "http://localhost:5173" };
-      expect((await open.request("/api/invoices/ops/whoami", { headers: local })).status).toBe(200);
-      const crossSite = await open.request("/api/invoices/ops/whoami", {
-        method: "POST",
-        headers: { host: "localhost:3000", origin: "https://evil.example", "content-type": "text/plain" },
-        body: "{}",
-      });
-      expect(crossSite.status).toBe(403);
-      const rebound = await open.request("/api/invoices/ops/whoami", { headers: { host: "evil.example" } });
-      expect(rebound.status).toBe(403);
-      vi.stubEnv("NODE_ENV", "production");
-      expect(() => createRestApp({ registry, requireAuth: false })).toThrow(/not allowed in production/);
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
   it("defaults requireAuth on in production, and refuses it without authenticate", () => {
     vi.stubEnv("NODE_ENV", "production");
     try {

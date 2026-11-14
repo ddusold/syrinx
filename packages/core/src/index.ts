@@ -34,9 +34,6 @@ export { anonymous, logUnhandled, noopLogger, noopTracer, surfaces } from "./con
 export {
   anonymousInDev,
   DEV_REQUEST_STATE_KEY,
-  LOCAL_BYPASS_AUTH_ENV,
-  LOCAL_PRINCIPAL_ID,
-  localAuthBypass,
   REQUEST_STATE_KEY_ENV,
   requestStateKeyFromEnv,
   resolveRequestStateKey,

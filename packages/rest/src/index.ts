@@ -1,6 +1,5 @@
 import {
   isVisible,
-  localAuthBypass,
   logUnhandled,
   matchUriTemplate,
   resolveRequireAuth,
@@ -113,23 +112,9 @@ const meta = (call: Call, replayed?: true) => {
   return { requestId: call.requestId, ...(traceId ? { traceId } : {}), ...(replayed ? { replayed } : {}) };
 };
 
-const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const hostnameOf = (host: string) =>
-  host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : (host.split(":")[0] ?? host);
-const isLocalHost = (host: string) => LOCAL_HOSTNAMES.has(hostnameOf(host).toLowerCase());
-const isLocalOrigin = (origin: string) => {
-  try {
-    return isLocalHost(new URL(origin).host);
-  } catch {
-    return false;
-  }
-};
-
 export function createRestApp<Deps>(options: RestOptions<Deps>): Hono {
   const { registry } = options;
-  const bypass = localAuthBypass(registry.apps.values());
-  const authenticate = bypass ? () => bypass : options.authenticate;
-  const requireAuth = resolveRequireAuth(options.requireAuth, authenticate !== undefined);
+  const requireAuth = resolveRequireAuth(options.requireAuth, options.authenticate !== undefined);
   const app = new Hono();
   const etags = etag();
 
@@ -151,23 +136,11 @@ export function createRestApp<Deps>(options: RestOptions<Deps>): Hono {
   const principalOf = async (c: Context): Promise<Principal | undefined> => {
     let found = c.get(PRINCIPAL as never) as { principal: Principal | undefined } | undefined;
     if (!found) {
-      found = { principal: await authenticate?.(c.req.raw) };
+      found = { principal: await options.authenticate?.(c.req.raw) };
       c.set(PRINCIPAL as never, found as never);
     }
     return found.principal;
   };
-  if (bypass) {
-    // Every caller holds every scope here, so only the local machine may call: refuse pages on other origins (a
-    // text/plain POST needs no preflight) and DNS rebinding, as the MCP surface does by default.
-    app.use(async (c, next) => {
-      const host = c.req.header("host") ?? new URL(c.req.url).host;
-      const origin = c.req.header("origin");
-      if (!isLocalHost(host) || (origin !== undefined && !isLocalOrigin(origin))) {
-        throw new SyrinxError("forbidden", "SYRINX_LOCAL_BYPASS_AUTH only serves requests from this machine.");
-      }
-      await next();
-    });
-  }
   if (requireAuth) {
     // Only this surface's routes: hosts mount MCP and view assets on the same app, and those answer for themselves.
     // Preflights carry no credentials; refusing them would break CORS for authenticated browser clients.

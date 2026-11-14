@@ -20,7 +20,6 @@ import {
   createRegistry,
   errorKinds,
   errors,
-  localAuthBypass,
   resolveRequestStateKey,
   resolveRequireAuth,
   SyrinxError,
@@ -169,8 +168,7 @@ export class SyrinxHost implements OnApplicationBootstrap, OnApplicationShutdown
   async onApplicationBootstrap() {
     const { apps, views, requestStateKey, idempotency, logger = quietNestLogger() } = this.options;
     const deps: NestDeps = { nest: { get: (token) => this.moduleRef.get(token, { strict: false }) } };
-    const bypass = localAuthBypass(apps);
-    const authenticate = bypass ? () => bypass : this.authenticator();
+    const authenticate = this.authenticator();
     // Auth and request-state key checks run before views build, so those mistakes fail fast and start no watcher.
     const registry = createRegistry(apps, {
       requestStateKey: resolveRequestStateKey(requestStateKey),
@@ -179,7 +177,7 @@ export class SyrinxHost implements OnApplicationBootstrap, OnApplicationShutdown
     const { principals } = this.options;
     const requireAuth = resolveRequireAuth(
       this.options.requireAuth,
-      bypass !== undefined || this.options.authenticate !== undefined || Object.keys(principals ?? {}).length > 0,
+      this.options.authenticate !== undefined || Object.keys(principals ?? {}).length > 0,
     );
     const shells = views ? await this.shells(apps, views) : undefined;
     const app = createRestApp({ registry, deps, authenticate, requireAuth, logger });
